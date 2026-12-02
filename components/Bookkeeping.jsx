@@ -58,7 +58,50 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
   // Search state
   const [searchTerm, setSearchTerm] = useState("");
 
+  // Entry type metadata & helper (credit | debit | neutral)
+  const ENTRY_TYPE_META = {
+    credit: {
+      label: "Credit",
+      badgeText: "CREDIT",
+      sign: "+",
+      rowClass: "bg-emerald-50/40 hover:bg-emerald-50/80 border-l-4 border-l-emerald-500",
+      badgeClass: "bg-emerald-100 text-emerald-700 border border-emerald-200",
+      amountClass: "text-emerald-600",
+      subLabelClass: "text-emerald-600",
+      btnActiveClass: "bg-emerald-600 text-white border-emerald-600 shadow-sm",
+      btnIdleClass: "bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+    },
+    debit: {
+      label: "Debit",
+      badgeText: "DEBIT",
+      sign: "-",
+      rowClass: "bg-red-50/40 hover:bg-red-50/80 border-l-4 border-l-red-500",
+      badgeClass: "bg-red-100 text-red-700 border border-red-200",
+      amountClass: "text-red-600",
+      subLabelClass: "text-red-500",
+      btnActiveClass: "bg-red-600 text-white border-red-600 shadow-sm",
+      btnIdleClass: "bg-white text-red-700 border-red-200 hover:bg-red-50"
+    },
+    neutral: {
+      label: "Neutral",
+      badgeText: "NEUTRAL",
+      sign: "",
+      rowClass: "bg-amber-50/55 hover:bg-amber-50/90 border-l-4 border-l-amber-400",
+      badgeClass: "bg-amber-100 text-amber-800 border border-amber-300",
+      amountClass: "text-amber-600",
+      subLabelClass: "text-amber-600",
+      btnActiveClass: "bg-amber-500 text-white border-amber-500 shadow-sm",
+      btnIdleClass: "bg-white text-amber-700 border-amber-200 hover:bg-amber-50"
+    }
+  };
+
+  const getEntryType = (item) => {
+    const t = (item?.entryType || "credit").toLowerCase();
+    return ENTRY_TYPE_META[t] ? t : "credit";
+  };
+
   // Form states (new schema fields)
+  const [entryType, setEntryType] = useState("credit");
   const [description, setDescription] = useState("");
   const [paidTo, setPaidTo] = useState("");
   const [paidBy, setPaidBy] = useState("");
@@ -101,9 +144,10 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
 
   const openAddForm = () => {
     setEditingItem(null);
+    setEntryType("credit");
     setDescription("");
     setPaidTo("");
-    setPaidBy(activeCompanyName);
+    setPaidBy(activeCompanyName || "");
     setAmount("");
     setDate(new Date().toISOString().split("T")[0]);
     setClientPhone("");
@@ -112,10 +156,11 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
 
   const openEditForm = (item) => {
     setEditingItem(item);
+    setEntryType(getEntryType(item));
     setDescription(item.description || item.serviceDescription || "");
     setPaidTo(item.paidTo || "Book Keeping Services");
-    setPaidBy(item.paidBy || item.clientName || activeCompanyName);
-    setAmount(item.amount || "");
+    setPaidBy(item.paidBy || item.clientName || activeCompanyName || "");
+    setAmount(item.amount ?? "");
     setDate(item.date || "");
     setClientPhone(item.clientPhone || "");
     setIsFormOpen(true);
@@ -123,7 +168,8 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!amount || !date || !description || !paidTo || !paidBy) return;
+    const parsedAmount = Number(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !date || !description.trim() || !paidTo.trim() || !paidBy.trim()) return;
 
     const dateObj = new Date(date);
     const billingPeriod = isNaN(dateObj.getTime())
@@ -131,15 +177,16 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
       : dateObj.toLocaleString("en-US", { month: "long", year: "numeric" });
 
     const payload = {
+      entryType,
       description: description.trim(),
       paidTo: paidTo.trim(),
       paidBy: paidBy.trim(),
-      clientName: activeCompanyName, // metadata
-      amount: Number(amount),
+      clientName: activeCompanyName || "", // metadata
+      amount: parsedAmount,
       date,
       clientPhone: clientPhone.trim(),
       period: billingPeriod,
-      status: "Received",
+      status: entryType === "debit" ? "Debited" : entryType === "neutral" ? "Neutral" : "Credited",
       updatedAt: new Date().toISOString()
     };
 
@@ -159,17 +206,37 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
     }
   };
 
-  // Filter items by search term (Description, Paid To, Paid By)
+  // Filter items by search term (Description, Paid To, Paid By, Entry Type)
   const filteredItems = items.filter(item => {
     const itemDesc = (item.description || item.serviceDescription || "").toLowerCase();
     const itemPaidTo = (item.paidTo || "Book Keeping Services").toLowerCase();
     const itemPaidBy = (item.paidBy || item.clientName || "").toLowerCase();
+    const itemType = getEntryType(item);
     const search = searchTerm.toLowerCase();
 
-    return itemDesc.includes(search) || itemPaidTo.includes(search) || itemPaidBy.includes(search);
+    return itemDesc.includes(search) || itemPaidTo.includes(search) || itemPaidBy.includes(search) || itemType.includes(search);
   });
 
-  const totalReceived = filteredItems.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const ledgerTotals = filteredItems.reduce(
+    (acc, item) => {
+      const amt = Number(item.amount || 0);
+      const type = getEntryType(item);
+      if (type === "credit") {
+        acc.totalCredit += amt;
+        acc.creditCount += 1;
+      } else if (type === "debit") {
+        acc.totalDebit += amt;
+        acc.debitCount += 1;
+      } else {
+        acc.totalNeutral += amt;
+        acc.neutralCount += 1;
+      }
+      return acc;
+    },
+    { totalCredit: 0, totalDebit: 0, totalNeutral: 0, creditCount: 0, debitCount: 0, neutralCount: 0 }
+  );
+
+  const totalBalance = ledgerTotals.totalCredit - ledgerTotals.totalDebit;
   const recordCount = filteredItems.length;
 
   // Filter items specifically for the Analytics view
@@ -201,28 +268,171 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
 
   const analyticsItems = getFilteredAnalyticsItems();
 
-  // Excel / CSV Export
+  // Excel Export (.xls SpreadsheetML with color highlighting)
   const handleDownloadCSV = () => {
-    const headers = ["S.No.", "Date", "Description", "Paid To", "Paid By", "Amount (INR)", "WhatsApp Contact"];
-    const rows = filteredItems.map((item, idx) => [
-      idx + 1,
-      item.date,
-      item.description || item.serviceDescription || "",
-      item.paidTo || "Book Keeping Services",
-      item.paidBy || item.clientName || activeCompanyName,
-      item.amount,
-      item.clientPhone || ""
-    ]);
+    if (!filteredItems || filteredItems.length === 0) {
+      alert("No records to export.");
+      return;
+    }
 
-    const csvContent = "\uFEFF" + [headers.join(","), ...rows.map(e => e.map(val => `"${String(val).replace(/"/g, '""')}"`).join(","))].join("\r\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const escXml = (val) =>
+      String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    const styleByType = {
+      credit: { row: "CreditRow", type: "CreditBadge", amt: "CreditAmount" },
+      debit: { row: "DebitRow", type: "DebitBadge", amt: "DebitAmount" },
+      neutral: { row: "NeutralRow", type: "NeutralBadge", amt: "NeutralAmount" }
+    };
+
+    let xml = `<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:html="http://www.w3.org/TR/REC-html40">
+ <Styles>
+  <Style ss:ID="Default" ss:Name="Normal">
+   <Alignment ss:Vertical="Center"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Color="#0F172A"/>
+  </Style>
+  <Style ss:ID="TitleStyle">
+   <Font ss:FontName="Calibri" ss:Size="14" ss:Bold="1" ss:Color="#0F172A"/>
+  </Style>
+  <Style ss:ID="HeaderStyle">
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#FFFFFF"/>
+   <Interior ss:Color="#0F172A" ss:Pattern="Solid"/>
+   <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
+  </Style>
+  <Style ss:ID="CreditRow">
+   <Interior ss:Color="#ECFDF5" ss:Pattern="Solid"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Color="#0F172A"/>
+  </Style>
+  <Style ss:ID="CreditBadge">
+   <Interior ss:Color="#DCFCE7" ss:Pattern="Solid"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#15803D"/>
+   <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
+  </Style>
+  <Style ss:ID="CreditAmount">
+   <Interior ss:Color="#ECFDF5" ss:Pattern="Solid"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#15803D"/>
+   <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>
+  </Style>
+  <Style ss:ID="DebitRow">
+   <Interior ss:Color="#FEF2F2" ss:Pattern="Solid"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Color="#0F172A"/>
+  </Style>
+  <Style ss:ID="DebitBadge">
+   <Interior ss:Color="#FEE2E2" ss:Pattern="Solid"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#B91C1C"/>
+   <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
+  </Style>
+  <Style ss:ID="DebitAmount">
+   <Interior ss:Color="#FEF2F2" ss:Pattern="Solid"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#B91C1C"/>
+   <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>
+  </Style>
+  <Style ss:ID="NeutralRow">
+   <Interior ss:Color="#FFFBEB" ss:Pattern="Solid"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Color="#0F172A"/>
+  </Style>
+  <Style ss:ID="NeutralBadge">
+   <Interior ss:Color="#FEF3C7" ss:Pattern="Solid"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#B45309"/>
+   <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
+  </Style>
+  <Style ss:ID="NeutralAmount">
+   <Interior ss:Color="#FFFBEB" ss:Pattern="Solid"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#B45309"/>
+   <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>
+  </Style>
+  <Style ss:ID="TotalLabel">
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#0F172A"/>
+   <Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/>
+  </Style>
+ </Styles>
+ <Worksheet ss:Name="Book Keeping Ledger">
+  <Table>
+   <Column ss:Width="45"/>
+   <Column ss:Width="85"/>
+   <Column ss:Width="80"/>
+   <Column ss:Width="210"/>
+   <Column ss:Width="140"/>
+   <Column ss:Width="140"/>
+   <Column ss:Width="115"/>
+   <Column ss:Width="110"/>
+   <Row>
+    <Cell ss:StyleID="TitleStyle"><Data ss:Type="String">Book Keeping Ledger - ${escXml(activeCompanyName)}</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">S.No.</Data></Cell>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Date</Data></Cell>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Type</Data></Cell>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Description</Data></Cell>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Paid To</Data></Cell>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Paid By</Data></Cell>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">Amount (INR)</Data></Cell>
+    <Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">WhatsApp Contact</Data></Cell>
+   </Row>`;
+
+    filteredItems.forEach((item, idx) => {
+      const type = getEntryType(item);
+      const meta = ENTRY_TYPE_META[type];
+      const st = styleByType[type];
+      const amtFormatted = `${meta.sign}₹${Number(item.amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
+
+      xml += `
+   <Row>
+    <Cell ss:StyleID="${st.row}"><Data ss:Type="Number">${idx + 1}</Data></Cell>
+    <Cell ss:StyleID="${st.row}"><Data ss:Type="String">${escXml(item.date || "")}</Data></Cell>
+    <Cell ss:StyleID="${st.type}"><Data ss:Type="String">${escXml(meta.badgeText)}</Data></Cell>
+    <Cell ss:StyleID="${st.row}"><Data ss:Type="String">${escXml(item.description || item.serviceDescription || "")}</Data></Cell>
+    <Cell ss:StyleID="${st.row}"><Data ss:Type="String">${escXml(item.paidTo || "Book Keeping Services")}</Data></Cell>
+    <Cell ss:StyleID="${st.row}"><Data ss:Type="String">${escXml(item.paidBy || item.clientName || activeCompanyName)}</Data></Cell>
+    <Cell ss:StyleID="${st.amt}"><Data ss:Type="String">${escXml(amtFormatted)}</Data></Cell>
+    <Cell ss:StyleID="${st.row}"><Data ss:Type="String">${escXml(item.clientPhone || "")}</Data></Cell>
+   </Row>`;
+    });
+
+    const balStyle = totalBalance < 0 ? "DebitAmount" : "CreditAmount";
+    const balSign = totalBalance < 0 ? "-" : "";
+
+    xml += `
+   <Row/>
+   <Row>
+    <Cell ss:MergeAcross="5" ss:StyleID="TotalLabel"><Data ss:Type="String">Total Credit (+)</Data></Cell>
+    <Cell ss:StyleID="CreditAmount"><Data ss:Type="String">+₹${ledgerTotals.totalCredit.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:MergeAcross="5" ss:StyleID="TotalLabel"><Data ss:Type="String">Total Debit (-)</Data></Cell>
+    <Cell ss:StyleID="DebitAmount"><Data ss:Type="String">-₹${ledgerTotals.totalDebit.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:MergeAcross="5" ss:StyleID="TotalLabel"><Data ss:Type="String">Total Balance (Credit - Debit)</Data></Cell>
+    <Cell ss:StyleID="${balStyle}"><Data ss:Type="String">${balSign}₹${Math.abs(totalBalance).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</Data></Cell>
+   </Row>
+   <Row>
+    <Cell ss:MergeAcross="5" ss:StyleID="NeutralRow"><Data ss:Type="String">Neutral Entries (Separate - Excluded from Balance)</Data></Cell>
+    <Cell ss:StyleID="NeutralAmount"><Data ss:Type="String">₹${ledgerTotals.totalNeutral.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</Data></Cell>
+   </Row>
+  </Table>
+ </Worksheet>
+</Workbook>`;
+
+    const blob = new Blob([xml], { type: "application/vnd.ms-excel;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.setAttribute("href", url);
-    link.setAttribute("download", `book_keeping_${activeCompanyName.replace(/\s+/g, "_")}_statement.csv`);
+    const safeCompany = (activeCompanyName || "Entity").replace(/\s+/g, "_");
+    link.setAttribute("download", `book_keeping_${safeCompany}_statement.xls`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // PDF Statement Export (Full Table)
@@ -256,18 +466,25 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
 
     pdf.setTextColor(71, 85, 105);
     pdf.text("S.No.", 50, startY + 14);
-    pdf.text("Date", 90, startY + 14);
-    pdf.text("Description", 150, startY + 14);
-    pdf.text("Paid To", 270, startY + 14);
-    pdf.text("Paid By", 380, startY + 14);
-    pdf.text("Amount (INR)", 470, startY + 14);
+    pdf.text("Date", 85, startY + 14);
+    pdf.text("Type", 140, startY + 14);
+    pdf.text("Description", 190, startY + 14);
+    pdf.text("Paid To", 295, startY + 14);
+    pdf.text("Paid By", 390, startY + 14);
+    pdf.text("Amount (INR)", 548, startY + 14, { align: "right" });
+
+    const pdfColors = {
+      credit: { fill: [236, 253, 245], text: [21, 128, 61] },
+      debit: { fill: [254, 242, 242], text: [185, 28, 28] },
+      neutral: { fill: [254, 249, 195], text: [180, 83, 9] }
+    };
 
     let currentY = startY + 20;
     pdf.setFont("Helvetica", "normal");
 
     filteredItems.forEach((item, index) => {
       // Check if page overflows
-      if (currentY > 780) {
+      if (currentY > 740) {
         pdf.addPage();
         currentY = 50;
 
@@ -278,57 +495,108 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
         pdf.rect(40, currentY, 515, 20, "S");
         pdf.setTextColor(71, 85, 105);
         pdf.text("S.No.", 50, currentY + 14);
-        pdf.text("Date", 90, currentY + 14);
-        pdf.text("Description", 150, currentY + 14);
-        pdf.text("Paid To", 270, currentY + 14);
-        pdf.text("Paid By", 380, currentY + 14);
-        pdf.text("Amount (INR)", 470, currentY + 14);
+        pdf.text("Date", 85, currentY + 14);
+        pdf.text("Type", 140, currentY + 14);
+        pdf.text("Description", 190, currentY + 14);
+        pdf.text("Paid To", 295, currentY + 14);
+        pdf.text("Paid By", 390, currentY + 14);
+        pdf.text("Amount (INR)", 548, currentY + 14, { align: "right" });
 
         currentY += 20;
         pdf.setFont("Helvetica", "normal");
       }
 
-      // Draw border
-      pdf.setDrawColor(226, 232, 240); // slate-200
-      pdf.rect(40, currentY, 515, 20, "S");
+      const type = getEntryType(item);
+      const meta = ENTRY_TYPE_META[type];
+      const colors = pdfColors[type];
 
-      pdf.setTextColor(51, 65, 85);
+      // Draw color-highlighted row background and border
+      pdf.setFillColor(...colors.fill);
+      pdf.setDrawColor(226, 232, 240); // slate-200
+      pdf.rect(40, currentY, 515, 20, "FD");
 
       // Values
+      pdf.setTextColor(51, 65, 85);
       pdf.text(String(index + 1), 50, currentY + 14);
-      pdf.text(item.date || "", 90, currentY + 14);
+      pdf.text(item.date || "", 85, currentY + 14);
+
+      pdf.setFont("Helvetica", "bold");
+      pdf.setTextColor(...colors.text);
+      pdf.text(meta.badgeText, 140, currentY + 14);
 
       // Clip columns
-      const desc = pdf.splitTextToSize(item.description || item.serviceDescription || "", 110);
-      const paidToVal = pdf.splitTextToSize(item.paidTo || "Book Keeping Services", 100);
-      const paidByVal = pdf.splitTextToSize(item.paidBy || item.clientName || activeCompanyName || "", 80);
-      const amtStr = Number(item.amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 });
+      pdf.setFont("Helvetica", "normal");
+      pdf.setTextColor(51, 65, 85);
+      const desc = pdf.splitTextToSize(item.description || item.serviceDescription || "", 95);
+      const paidToVal = pdf.splitTextToSize(item.paidTo || "Book Keeping Services", 85);
+      const paidByVal = pdf.splitTextToSize(item.paidBy || item.clientName || activeCompanyName || "", 75);
+      const amtStr = `${meta.sign}${Number(item.amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
 
-      pdf.text(desc[0] || "", 150, currentY + 14);
-      pdf.text(paidToVal[0] || "", 270, currentY + 14);
-      pdf.text(paidByVal[0] || "", 380, currentY + 14);
-      pdf.text(amtStr, 470, currentY + 14);
+      pdf.text(desc[0] || "", 190, currentY + 14);
+      pdf.text(paidToVal[0] || "", 295, currentY + 14);
+      pdf.text(paidByVal[0] || "", 390, currentY + 14);
+
+      pdf.setFont("Helvetica", "bold");
+      pdf.setTextColor(...colors.text);
+      pdf.text(amtStr, 548, currentY + 14, { align: "right" });
+      pdf.setFont("Helvetica", "normal");
 
       currentY += 20;
     });
 
-    // Total row
-    pdf.setFillColor(241, 245, 249); // slate-100
-    pdf.rect(40, currentY, 515, 22, "F");
-    pdf.rect(40, currentY, 515, 22, "S");
+    if (currentY > 730) {
+      pdf.addPage();
+      currentY = 50;
+    }
 
+    // Total Credit row
+    pdf.setFillColor(236, 253, 245);
+    pdf.rect(40, currentY, 515, 20, "FD");
     pdf.setFont("Helvetica", "bold");
-    pdf.setTextColor(15, 23, 42);
-    pdf.text("Total Amount", 50, currentY + 15);
-    const totalAmtStr = "INR " + totalReceived.toLocaleString("en-IN", { minimumFractionDigits: 2 });
-    pdf.text(totalAmtStr, 470, currentY + 15);
+    pdf.setTextColor(21, 128, 61);
+    pdf.text("Total Credit (+)", 50, currentY + 14);
+    pdf.text("INR +" + ledgerTotals.totalCredit.toLocaleString("en-IN", { minimumFractionDigits: 2 }), 548, currentY + 14, { align: "right" });
+    currentY += 20;
 
-    pdf.save(`book_keeping_${activeCompanyName.replace(/\s+/g, "_")}_statement.pdf`);
+    // Total Debit row
+    pdf.setFillColor(254, 242, 242);
+    pdf.rect(40, currentY, 515, 20, "FD");
+    pdf.setTextColor(185, 28, 28);
+    pdf.text("Total Debit (-)", 50, currentY + 14);
+    pdf.text("INR -" + ledgerTotals.totalDebit.toLocaleString("en-IN", { minimumFractionDigits: 2 }), 548, currentY + 14, { align: "right" });
+    currentY += 20;
+
+    // Total Balance row
+    pdf.setFillColor(241, 245, 249); // slate-100
+    pdf.rect(40, currentY, 515, 22, "FD");
+    pdf.setTextColor(15, 23, 42);
+    pdf.text("Total Balance (Credit - Debit)", 50, currentY + 15);
+    if (totalBalance < 0) {
+      pdf.setTextColor(185, 28, 28);
+    } else {
+      pdf.setTextColor(21, 128, 61);
+    }
+    const totalBalStr = `INR ${totalBalance < 0 ? "-" : ""}${Math.abs(totalBalance).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
+    pdf.text(totalBalStr, 548, currentY + 15, { align: "right" });
+    currentY += 22;
+
+    if (ledgerTotals.totalNeutral > 0) {
+      pdf.setFillColor(254, 243, 199); // amber-100
+      pdf.rect(40, currentY, 515, 22, "FD");
+      pdf.setTextColor(180, 83, 9);
+      pdf.text("Neutral Entries (Separate - Excluded from Balance)", 50, currentY + 15);
+      const neutralStr = "INR " + ledgerTotals.totalNeutral.toLocaleString("en-IN", { minimumFractionDigits: 2 });
+      pdf.text(neutralStr, 548, currentY + 15, { align: "right" });
+    }
+
+    const safeCompany = (activeCompanyName || "Entity").replace(/\s+/g, "_");
+    pdf.save(`book_keeping_${safeCompany}_statement.pdf`);
   };
 
   // WhatsApp sharing as normal text
   const handleShareToWhatsAppText = (item) => {
     const refNo = getBkRefNo(item);
+    const type = getEntryType(item);
     const desc = item.description || item.serviceDescription || "Book Keeping & Accounting Services";
     const pTo = item.paidTo || "Book Keeping Services";
     const pBy = item.paidBy || item.clientName || activeCompanyName;
@@ -338,11 +606,12 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
       `*PAYMENT ACKNOWLEDGEMENT*\n` +
       `-------------------------\n` +
       `📄 *Ref No:* \`${refNo}\`\n` +
+      `🏷️ *Entry Type:* ${ENTRY_TYPE_META[type].label}\n` +
       `📅 *Date:* ${item.date}\n` +
       `📝 *Description:* ${desc}\n` +
       `👉 *Paid To:* ${pTo}\n` +
       `👈 *Paid By:* ${pBy}\n` +
-      `💰 *Amount:* ₹${formattedAmount}\n` +
+      `💰 *Amount:* ${ENTRY_TYPE_META[type].sign}₹${formattedAmount}\n` +
       `-------------------------\n` +
       `Thank you. (Shared via BiD Finance Monitor)`;
 
@@ -766,6 +1035,7 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
     const map = {};
 
     analyticsItems.forEach(item => {
+      if (getEntryType(item) === "neutral") return;
       const pBy = item.paidBy || item.clientName || activeCompanyName || "Unknown Payer";
       const pTo = item.paidTo || "Book Keeping Services";
       const amt = Number(item.amount || 0);
@@ -837,16 +1107,29 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
       {activeTab === "records" ? (
         <div className="space-y-6">
           {/* Bookkeeping Summary cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
             <div className="bg-white border border-slate-200/85 rounded-xl p-5 shadow-sm">
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Value Logged</p>
-              <h4 className="text-xl font-bold text-emerald-600 mt-1 flex items-center">
-                <span className="text-emerald-500 font-normal mr-0.5 text-base">₹</span>
-                <span>{totalReceived.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Balance</p>
+              <h4 className={`text-xl font-bold mt-1 flex items-center ${totalBalance > 0 ? "text-emerald-600" : totalBalance < 0 ? "text-red-600" : "text-slate-700"}`}>
+                <span className="font-normal mr-0.5 text-base">{totalBalance < 0 ? "-₹" : "₹"}</span>
+                <span>{Math.abs(totalBalance).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
               </h4>
-              <div className="text-[9px] text-slate-400 mt-1.5 flex items-center gap-1">
+              <div className="text-[10px] text-slate-500 mt-1.5 flex flex-wrap items-center gap-2 font-medium">
+                <span className="text-emerald-600">+₹{ledgerTotals.totalCredit.toLocaleString("en-IN", { minimumFractionDigits: 2 })} Credit</span>
+                <span className="text-slate-300">•</span>
+                <span className="text-red-600">-₹{ledgerTotals.totalDebit.toLocaleString("en-IN", { minimumFractionDigits: 2 })} Debit</span>
+              </div>
+            </div>
+
+            <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-5 shadow-sm">
+              <p className="text-[10px] font-bold text-amber-700 uppercase tracking-wider">Neutral Entries (Separate)</p>
+              <h4 className="text-xl font-bold text-amber-700 mt-1 flex items-center">
+                <span className="text-amber-600 font-normal mr-0.5 text-base">₹</span>
+                <span>{ledgerTotals.totalNeutral.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+              </h4>
+              <div className="text-[9px] text-amber-700/80 mt-1.5 flex items-center gap-1 font-medium">
                 <Info size={10} className="shrink-0" />
-                <span>Sum of all search-matched book keeping entries</span>
+                <span>{ledgerTotals.neutralCount} neutral {ledgerTotals.neutralCount === 1 ? "entry" : "entries"} (not added or subtracted)</span>
               </div>
             </div>
 
@@ -856,9 +1139,12 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
                 <span>{recordCount}</span>
                 <span className="text-slate-400 text-xs font-normal ml-1">entries</span>
               </h4>
-              <div className="text-[9px] text-slate-400 mt-1.5 flex items-center gap-1">
-                <CheckCircle size={10} className="text-emerald-500 shrink-0" />
-                <span>Supports instant WhatsApp text receipt sharing</span>
+              <div className="text-[10px] text-slate-500 mt-1.5 flex flex-wrap items-center gap-2 font-medium">
+                <span className="text-emerald-600">{ledgerTotals.creditCount} Credit</span>
+                <span className="text-slate-300">•</span>
+                <span className="text-red-600">{ledgerTotals.debitCount} Debit</span>
+                <span className="text-slate-300">•</span>
+                <span className="text-amber-600">{ledgerTotals.neutralCount} Neutral</span>
               </div>
             </div>
           </div>
@@ -938,15 +1224,22 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
                       const descVal = item.description || item.serviceDescription || "Accounting Services";
                       const paidToVal = item.paidTo || "Book Keeping Services";
                       const paidByVal = item.paidBy || item.clientName || activeCompanyName;
+                      const type = getEntryType(item);
+                      const meta = ENTRY_TYPE_META[type];
 
                       return (
-                        <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
+                        <tr key={item.id} className={`${meta.rowClass} transition-colors`}>
                           <td className="px-4 py-4 text-center font-bold text-slate-450 w-12">
                             {index + 1}
                           </td>
                           <td className="px-6 py-4 space-y-1">
-                            <span className="font-bold text-slate-800 text-sm block">{descVal}</span>
-                            <span className="text-[9px] text-slate-400 font-mono tracking-wider">{refNo}</span>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-slate-800 text-sm">{descVal}</span>
+                              <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ${meta.badgeClass}`}>
+                                {meta.badgeText}
+                              </span>
+                            </div>
+                            <span className="text-[9px] text-slate-400 font-mono tracking-wider block">{refNo}</span>
                           </td>
                           <td className="px-4 py-4">
                             <span className="text-slate-600 block">{item.date}</span>
@@ -959,10 +1252,12 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
                             {paidByVal}
                           </td>
                           <td className="px-6 py-4 text-right">
-                            <span className="font-bold text-emerald-600 text-[13px] block">
-                              ₹{totalAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                            <span className={`font-bold text-[13px] block ${meta.amountClass}`}>
+                              {meta.sign}₹{totalAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                             </span>
-                            <span className="text-[9px] text-emerald-500 font-bold block uppercase tracking-wider text-[8px]">Paid</span>
+                            <span className={`font-bold block uppercase tracking-wider text-[8px] ${meta.subLabelClass}`}>
+                              {meta.label}
+                            </span>
                           </td>
                           <td className="px-6 py-4">
                             <div className="flex items-center justify-end gap-2">
@@ -1186,7 +1481,38 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
                 </button>
               </div>
 
-              <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto max-h-[80vh]">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1.5">Entry Type *</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { value: "credit", title: "Credit (+)" },
+                      { value: "debit", title: "Debit (-)" },
+                      { value: "neutral", title: "Neutral (0)" }
+                    ].map((opt) => {
+                      const meta = ENTRY_TYPE_META[opt.value];
+                      const isActive = entryType === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setEntryType(opt.value)}
+                          className={`py-2 px-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                            isActive ? meta.btnActiveClass : meta.btnIdleClass
+                          }`}
+                        >
+                          {opt.title}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {entryType === "neutral" && (
+                    <p className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-2 font-medium">
+                      Neutral entries are tracked separately and will not add to or subtract from Total Balance.
+                    </p>
+                  )}
+                </div>
+
                 <div>
                   <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Description / Particulars *</label>
                   <input
@@ -1227,7 +1553,7 @@ export default function Bookkeeping({ items = [], onAdd, onUpdate, onDelete, act
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Amount Paid (INR) *</label>
+                    <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Amount (INR) *</label>
                     <input
                       type="number"
                       required
